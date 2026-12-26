@@ -5,12 +5,22 @@ import {
     getCustomers,
     updateCustomer,
 } from '../controllers/customers'
+import {
+    validateCustomerId,
+    validateCustomersQuery,
+    validateUserUpdate,
+} from '../middlewares/validations'
 
 const customerRouter = Router()
 
-customerRouter.get('/', getCustomers)
-customerRouter.get('/:id', getCustomerById)
-customerRouter.patch('/:id', updateCustomer)
-customerRouter.delete('/:id', deleteCustomer)
+customerRouter.get('/', validateCustomersQuery, getCustomers)
+customerRouter.get('/:id', validateCustomerId, getCustomerById)
+customerRouter.patch(
+    '/:id',
+    validateCustomerId,
+    validateUserUpdate,
+    updateCustomer
+)
+customerRouter.delete('/:id', validateCustomerId, deleteCustomer)
 
 export default customerRouter

@@ -3,10 +3,8 @@ import { Types } from 'mongoose'
 import NotFoundError from '../errors/not-found-error'
 import Order from '../models/order'
 import User from '../models/user'
+import escapeRegExp from '../utils/escapeRegExp'
 
-// TODO: Добавить guard admin
-// eslint-disable-next-line max-len
-// Get GET /customers?page=2&limit=5&sort=totalAmount&order=desc&registrationDateFrom=2023-01-01&registrationDateTo=2023-12-31&lastOrderDateFrom=2023-01-01&lastOrderDateTo=2023-12-31&totalAmountFrom=100&totalAmountTo=1000&orderCountFrom=1&orderCountTo=10
 export const getCustomers = async (
     req: Request,
     res: Response,
@@ -71,28 +69,28 @@ export const getCustomers = async (
             }
         }
 
-        if (totalAmountFrom) {
+        if (totalAmountFrom !== undefined) {
             filters.totalAmount = {
                 ...filters.totalAmount,
                 $gte: Number(totalAmountFrom),
             }
         }
 
-        if (totalAmountTo) {
+        if (totalAmountTo !== undefined) {
             filters.totalAmount = {
                 ...filters.totalAmount,
                 $lte: Number(totalAmountTo),
             }
         }
 
-        if (orderCountFrom) {
+        if (orderCountFrom !== undefined) {
             filters.orderCount = {
                 ...filters.orderCount,
                 $gte: Number(orderCountFrom),
             }
         }
 
-        if (orderCountTo) {
+        if (orderCountTo !== undefined) {
             filters.orderCount = {
                 ...filters.orderCount,
                 $lte: Number(orderCountTo),
@@ -100,15 +98,14 @@ export const getCustomers = async (
         }
 
         if (search) {
-            const searchRegex = new RegExp(search as string, 'i')
-            const orders = await Order.find(
-                {
-                    $or: [{ deliveryAddress: searchRegex }],
-                },
-                '_id'
+            const searchRegex = new RegExp(
+                escapeRegExp(search as string),
+                'i'
             )
 
-            const orderIds = orders.map((order) => order._id)
+            const orderIds = await Order.distinct('_id', {
+                deliveryAddress: searchRegex,
+            }).maxTimeMS(3000)
 
             filters.$or = [
                 { name: searchRegex },
@@ -116,7 +113,7 @@ export const getCustomers = async (
             ]
         }
 
-        const sort: { [key: string]: any } = {}
+        const sort: Record<string, 1 | -1> = {}
 
         if (sortField && sortOrder) {
             sort[sortField as string] = sortOrder === 'desc' ? -1 : 1
@@ -128,23 +125,25 @@ export const getCustomers = async (
             limit: Number(limit),
         }
 
-        const users = await User.find(filters, null, options).populate([
-            'orders',
-            {
-                path: 'lastOrder',
-                populate: {
-                    path: 'products',
+        const users = await User.find(filters, null, options)
+            .maxTimeMS(3000)
+            .populate([
+                'orders',
+                {
+                    path: 'lastOrder',
+                    populate: {
+                        path: 'products',
+                    },
                 },
-            },
-            {
-                path: 'lastOrder',
-                populate: {
-                    path: 'customer',
+                {
+                    path: 'lastOrder',
+                    populate: {
+                        path: 'customer',
+                    },
                 },
-            },
-        ])
+            ])
 
-        const totalUsers = await User.countDocuments(filters)
+        const totalUsers = await User.countDocuments(filters).maxTimeMS(3000)
         const totalPages = Math.ceil(totalUsers / Number(limit))
 
         res.status(200).json({
@@ -161,37 +160,36 @@ export const getCustomers = async (
     }
 }
 
-// TODO: Добавить guard admin
-// Get /customers/:id
 export const getCustomerById = async (
     req: Request,
     res: Response,
     next: NextFunction
 ) => {
     try {
-        const user = await User.findById(req.params.id).populate([
-            'orders',
-            'lastOrder',
-        ])
+        const user = await User.findById(req.params.id)
+            .populate(['orders', 'lastOrder'])
+            .orFail(() => new NotFoundError('Пользователь не найден'))
+
         res.status(200).json(user)
     } catch (error) {
         next(error)
     }
 }
 
-// TODO: Добавить guard admin
-// Patch /customers/:id
 export const updateCustomer = async (
     req: Request,
     res: Response,
     next: NextFunction
 ) => {
     try {
+        const { name, email, phone } = req.body
+
         const updatedUser = await User.findByIdAndUpdate(
             req.params.id,
-            req.body,
+            { $set: { name, email, phone } },
             {
                 new: true,
+                runValidators: true,
             }
         )
             .orFail(
@@ -201,14 +199,13 @@ export const updateCustomer = async (
                     )
             )
             .populate(['orders', 'lastOrder'])
+
         res.status(200).json(updatedUser)
     } catch (error) {
         next(error)
     }
 }
 
-// TODO: Добавить guard admin
-// Delete /customers/:id
 export const deleteCustomer = async (
     req: Request,
     res: Response,
@@ -221,6 +218,7 @@ export const deleteCustomer = async (
                     'Пользователь по заданному id отсутствует в базе'
                 )
         )
+
         res.status(200).json(deletedUser)
     } catch (error) {
         next(error)
