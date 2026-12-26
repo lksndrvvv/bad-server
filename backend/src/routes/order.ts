@@ -26,7 +26,7 @@ const validateOrderQuery = (defaultLimit: number) =>
     celebrate({
         query: Joi.object({
             page: paginationNumber(1, 10000),
-            limit: paginationNumber(defaultLimit, 50),
+            limit: paginationNumber(defaultLimit, 10),
             sortField: Joi.string()
                 .valid('createdAt', 'orderNumber', 'status', 'totalAmount')
                 .default('createdAt'),

@@ -145,7 +145,7 @@ const paginationNumber = (defaultValue: number, maximum: number) =>
 export const validateCustomersQuery = celebrate({
     query: Joi.object({
         page: paginationNumber(1, 10000),
-        limit: paginationNumber(10, 50),
+        limit: paginationNumber(10, 10),
         sortField: Joi.string()
             .valid(
                 'createdAt',

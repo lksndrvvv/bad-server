@@ -23,7 +23,11 @@ app.use(helmet({ crossOriginResourcePolicy: { policy: 'same-site' } }))
 
 app.use(cors({
     origin: (origin, callback) => {
-        callback(null, Boolean(origin && isAllowedOrigin(origin)))
+        if (!origin) {
+            return callback(null, 'http://localhost:5173')
+        }
+
+        return callback(null, isAllowedOrigin(origin))
     },
     credentials: true,
     methods: ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
