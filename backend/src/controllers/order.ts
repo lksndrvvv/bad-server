@@ -172,7 +172,7 @@ export const createOrder = async (
 ) => {
     try {
         const { address, payment, phone, total, email, comment = '' } = req.body
-        const items: string[] = req.body.items
+        const { items }: { items: string[] } = req.body
 
         const products = await Product.find({
             _id: { $in: items },

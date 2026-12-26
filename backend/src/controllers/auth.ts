@@ -1,208 +1,151 @@
-import crypto from 'crypto'
+import { createHmac } from 'crypto'
 import { NextFunction, Request, Response } from 'express'
-import { constants } from 'http2'
-import jwt, { JwtPayload } from 'jsonwebtoken'
-import { Error as MongooseError } from 'mongoose'
+import jwt from 'jsonwebtoken'
+import { Types, Error as MongooseError } from 'mongoose'
 import { REFRESH_TOKEN } from '../config'
 import BadRequestError from '../errors/bad-request-error'
 import ConflictError from '../errors/conflict-error'
 import NotFoundError from '../errors/not-found-error'
 import UnauthorizedError from '../errors/unauthorized-error'
+import { csrfValue } from '../middlewares/csrf'
 import User from '../models/user'
 
-// POST /auth/login
+const setAuthCookies = (res: Response, token: string) => {
+    res.cookie(REFRESH_TOKEN.cookie.name, token, REFRESH_TOKEN.cookie.options)
+    res.cookie('csrfToken', csrfValue(token), {
+        ...REFRESH_TOKEN.cookie.options,
+        httpOnly: false,
+    })
+}
+
 const login = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const { email, password } = req.body
         const user = await User.findUserByCredentials(email, password)
         const accessToken = user.generateAccessToken()
-        const refreshToken = await user.generateRefreshToken()
-        res.cookie(
-            REFRESH_TOKEN.cookie.name,
-            refreshToken,
-            REFRESH_TOKEN.cookie.options
-        )
-        return res.json({
-            success: true,
-            user,
-            accessToken,
-        })
-    } catch (err) {
-        return next(err)
+
+        setAuthCookies(res, await user.generateRefreshToken())
+
+        return res.json({ success: true, user, accessToken })
+    } catch (error) {
+        return next(error)
     }
 }
 
-// POST /auth/register
 const register = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const { email, password, name } = req.body
-        const newUser = new User({ email, password, name })
-        await newUser.save()
-        const accessToken = newUser.generateAccessToken()
-        const refreshToken = await newUser.generateRefreshToken()
+        const user = await User.create({ email, password, name })
+        const accessToken = user.generateAccessToken()
 
-        res.cookie(
-            REFRESH_TOKEN.cookie.name,
-            refreshToken,
-            REFRESH_TOKEN.cookie.options
-        )
-        return res.status(constants.HTTP_STATUS_CREATED).json({
-            success: true,
-            user: newUser,
-            accessToken,
-        })
+        setAuthCookies(res, await user.generateRefreshToken())
+
+        return res.status(201).json({ success: true, user, accessToken })
     } catch (error) {
         if (error instanceof MongooseError.ValidationError) {
-            return next(new BadRequestError(error.message))
+            return next(new BadRequestError('Некорректные данные пользователя'))
         }
+
         if (error instanceof Error && error.message.includes('E11000')) {
             return next(
                 new ConflictError('Пользователь с таким email уже существует')
             )
         }
+
         return next(error)
     }
 }
 
-// GET /auth/user
-const getCurrentUser = async (
-    _req: Request,
-    res: Response,
-    next: NextFunction
-) => {
+const consumeRefreshToken = async (req: Request) => {
+    const token = req.cookies[REFRESH_TOKEN.cookie.name]
+    let userId: string
+
     try {
-        const userId = res.locals.user._id
-        const user = await User.findById(userId).orFail(
-            () =>
-                new NotFoundError(
-                    'Пользователь по заданному id отсутствует в базе'
-                )
-        )
-        res.json({ user, success: true })
-    } catch (error) {
-        next(error)
-    }
-}
+        if (typeof token !== 'string') throw new Error('Invalid token')
 
-// Можно лучше: вынести общую логику получения данных из refresh токена
-const deleteRefreshTokenInUser = async (
-    req: Request,
-    _res: Response,
-    _next: NextFunction
-) => {
-    const { cookies } = req
-    const rfTkn = cookies[REFRESH_TOKEN.cookie.name]
+        const payload = jwt.verify(token, REFRESH_TOKEN.secret, {
+            algorithms: ['HS256'],
+        })
 
-    if (!rfTkn) {
-        throw new UnauthorizedError('Не валидный токен')
+        if (
+            typeof payload === 'string' ||
+            typeof payload.sub !== 'string' ||
+            !Types.ObjectId.isValid(payload.sub)
+        ) {
+            throw new Error('Invalid token')
+        }
+
+        userId = payload.sub
+    } catch {
+        throw new UnauthorizedError('Необходима авторизация')
     }
 
-    const decodedRefreshTkn = jwt.verify(
-        rfTkn,
-        REFRESH_TOKEN.secret
-    ) as JwtPayload
-    const user = await User.findOne({
-        _id: decodedRefreshTkn._id,
-    }).orFail(() => new UnauthorizedError('Пользователь не найден в базе'))
-
-    const rTknHash = crypto
-        .createHmac('sha256', REFRESH_TOKEN.secret)
-        .update(rfTkn)
+    const hash = createHmac('sha256', REFRESH_TOKEN.secret)
+        .update(token)
         .digest('hex')
 
-    user.tokens = user.tokens.filter((tokenObj) => tokenObj.token !== rTknHash)
-
-    await user.save()
-
-    return user
+    return User.findOneAndUpdate(
+        { _id: userId, 'tokens.token': hash },
+        { $pull: { tokens: { token: hash } } },
+        { new: true }
+    ).orFail(() => new UnauthorizedError('Необходима авторизация'))
 }
 
-// Реализация удаления токена из базы может отличаться
-// GET  /auth/logout
-const logout = async (req: Request, res: Response, next: NextFunction) => {
-    try {
-        await deleteRefreshTokenInUser(req, res, next)
-        const expireCookieOptions = {
-            ...REFRESH_TOKEN.cookie.options,
-            maxAge: -1,
-        }
-        res.cookie(REFRESH_TOKEN.cookie.name, '', expireCookieOptions)
-        res.status(200).json({
-            success: true,
-        })
-    } catch (error) {
-        next(error)
-    }
-}
-
-// GET  /auth/token
 const refreshAccessToken = async (
     req: Request,
     res: Response,
     next: NextFunction
 ) => {
     try {
-        const userWithRefreshTkn = await deleteRefreshTokenInUser(
-            req,
-            res,
-            next
-        )
-        const accessToken = await userWithRefreshTkn.generateAccessToken()
-        const refreshToken = await userWithRefreshTkn.generateRefreshToken()
-        res.cookie(
-            REFRESH_TOKEN.cookie.name,
-            refreshToken,
-            REFRESH_TOKEN.cookie.options
-        )
-        return res.json({
-            success: true,
-            user: userWithRefreshTkn,
-            accessToken,
-        })
+        const user = await consumeRefreshToken(req)
+        const accessToken = user.generateAccessToken()
+
+        setAuthCookies(res, await user.generateRefreshToken())
+
+        return res.json({ success: true, user, accessToken })
     } catch (error) {
         return next(error)
     }
 }
 
-const getCurrentUserRoles = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-) => {
-    const userId = res.locals.user._id
+const logout = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        await User.findById(userId, req.body, {
-            new: true,
-        }).orFail(
-            () =>
-                new NotFoundError(
-                    'Пользователь по заданному id отсутствует в базе'
-                )
-        )
-        res.status(200).json(res.locals.user.roles)
+        await consumeRefreshToken(req)
     } catch (error) {
-        next(error)
+        if (!(error instanceof UnauthorizedError)) return next(error)
     }
+
+    const { maxAge: _maxAge, ...options } = REFRESH_TOKEN.cookie.options
+
+    res.clearCookie(REFRESH_TOKEN.cookie.name, options)
+    res.clearCookie('csrfToken', { ...options, httpOnly: false })
+
+    return res.json({ success: true })
 }
+
+const getCurrentUser = (_req: Request, res: Response) =>
+    res.json({ success: true, user: res.locals.user })
+
+const getCurrentUserRoles = (_req: Request, res: Response) =>
+    res.json(res.locals.user.roles)
 
 const updateCurrentUser = async (
     req: Request,
     res: Response,
     next: NextFunction
 ) => {
-    const userId = res.locals.user._id
     try {
-        const updatedUser = await User.findByIdAndUpdate(userId, req.body, {
-            new: true,
-        }).orFail(
-            () =>
-                new NotFoundError(
-                    'Пользователь по заданному id отсутствует в базе'
-                )
-        )
-        res.status(200).json(updatedUser)
+        const { name, email, phone } = req.body
+
+        const user = await User.findByIdAndUpdate(
+            res.locals.user._id,
+            { $set: { name, email, phone } },
+            { new: true, runValidators: true }
+        ).orFail(() => new NotFoundError('Пользователь не найден'))
+
+        return res.json(user)
     } catch (error) {
-        next(error)
+        return next(error)
     }
 }
 

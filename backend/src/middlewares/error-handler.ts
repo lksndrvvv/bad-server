@@ -1,14 +1,24 @@
 import { ErrorRequestHandler } from 'express'
 
 const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
-    const statusCode = err.statusCode || 500
-    const message =
-        statusCode === 500 ? 'На сервере произошла ошибка' : err.message
-    console.log(err)
+    if (res.headersSent) return next(err)
 
-    res.status(statusCode).send({ message })
+    const code = err.statusCode || err.status
+    const statusCode = Number.isInteger(code) && code >= 400 && code <= 599
+        ? code
+        : 500
 
-    next()
+    let message = 'На сервере произошла ошибка'
+
+    if (statusCode === 413) {
+        message = 'Превышен допустимый размер запроса'
+    } else if (statusCode === 400 && err.type) {
+        message = 'Некорректный запрос'
+    } else if (statusCode < 500) {
+        message = err.message || 'Ошибка запроса'
+    }
+
+    return res.status(statusCode).json({ message })
 }
 
 export default errorHandler

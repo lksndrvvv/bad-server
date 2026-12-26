@@ -15,7 +15,7 @@ export default function AdminPage() {
         checkUserRoles().finally(() => {
             setLoading(false)
         })
-    }, [])
+    }, [checkUserRoles])
 
     useEffect(() => {
         if (!loading && !isAdmin) {
@@ -23,5 +23,5 @@ export default function AdminPage() {
         }
     }, [loading, isAdmin, navigate])
 
-    return <Outlet />
+    return loading || !isAdmin ? null : <Outlet />
 }

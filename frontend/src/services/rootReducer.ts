@@ -26,7 +26,7 @@ const persistedOrderReducer = persistReducer(
     orderFormSlice.reducer
 )
 
-export const rootReducer = combineReducers({
+const reducer = combineReducers({
     [basketSlice.name]: persistedBasketReducer,
     [productsSlice.name]: productsSlice.reducer,
     [orderFormSlice.name]: persistedOrderReducer,
@@ -35,3 +35,16 @@ export const rootReducer = combineReducers({
     [customersSlice.name]: customersSlice.reducer,
     [profileOrdersSlice.name]: profileOrdersSlice.reducer,
 })
+
+export const rootReducer: typeof reducer = (state, action) => {
+    if (state && [
+        'user/loginUser/fulfilled',
+        'user/registerUser/fulfilled',
+        'user/logoutUser/fulfilled',
+        'user/resetUser',
+    ].includes(action.type)) {
+        const { orders: _orders, customers: _customers, 'profile-orders': _profileOrders, ...rest } = state
+        return reducer(rest, action)
+    }
+    return reducer(state, action)
+}

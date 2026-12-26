@@ -87,16 +87,18 @@ orderSchema.pre('save', async function incrementOrderNumber() {
 })
 
 orderSchema.post('save', async function updateUserStats(doc) {
-    await User.findById(doc.customer).then(function updateUser(user) {
-        user?.orders.push(doc._id as Types.ObjectId)
-        user?.calculateOrderStats()
+    const user = await User.findByIdAndUpdate(doc.customer, {
+        $addToSet: { orders: doc._id },
     })
+    await user?.calculateOrderStats()
 })
 
 orderSchema.post('findOneAndDelete', async function updateUserStats(order) {
-    await User.findByIdAndUpdate(order.customer, {
+    if (!order) return
+    const user = await User.findByIdAndUpdate(order.customer, {
         $pull: { orders: order._id },
-    }).then((user) => user?.calculateOrderStats())
+    })
+    await user?.calculateOrderStats()
 })
 
 export default mongoose.model<IOrder>('order', orderSchema)
