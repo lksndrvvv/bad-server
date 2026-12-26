@@ -1,7 +1,7 @@
 import { NextFunction, Request, Response } from 'express'
 import jwt from 'jsonwebtoken'
 import { Types } from 'mongoose'
-import { ACCESS_TOKEN, REFRESH_TOKEN } from '../config'
+import { ACCESS_TOKEN } from '../config'
 import ForbiddenError from '../errors/forbidden-error'
 import UnauthorizedError from '../errors/unauthorized-error'
 import UserModel, { Role } from '../models/user'
@@ -16,7 +16,6 @@ const auth = async (req: Request, res: Response, next: NextFunction) => {
 
     try {
         const token = authorization.slice(7)
-
         const payload = jwt.verify(token, ACCESS_TOKEN.secret, {
             algorithms: ['HS256'],
         })
@@ -29,8 +28,7 @@ const auth = async (req: Request, res: Response, next: NextFunction) => {
             return next(new UnauthorizedError('Невалидный токен'))
         }
 
-        const user = await UserModel.findById(payload.sub)
-            .select('-tokens -password')
+        const user = await UserModel.findById(payload.sub).select('-tokens -password')
 
         if (!user) {
             return next(new UnauthorizedError('Необходима авторизация'))
@@ -38,11 +36,7 @@ const auth = async (req: Request, res: Response, next: NextFunction) => {
 
         res.locals.user = user
 
-        if (
-            !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
-            req.cookies[REFRESH_TOKEN.cookie.name] &&
-            (req.get('Origin') || req.get('Sec-Fetch-Site'))
-        ) {
+        if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
             return requireCsrf(req, res, next)
         }
 

@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response, Router } from 'express'
-import rateLimit from 'express-rate-limit'
+import { rateLimit } from 'express-rate-limit'
 import {
     getCurrentUser,
     getCurrentUserRoles,
@@ -11,7 +11,7 @@ import {
 } from '../controllers/auth'
 import BadRequestError from '../errors/bad-request-error'
 import auth from '../middlewares/auth'
-import { requireCsrf } from '../middlewares/csrf'
+import { getCsrfToken, requireCsrf } from '../middlewares/csrf'
 import {
     validateAuthentication,
     validateUserBody,
@@ -32,16 +32,16 @@ const requireJson = (req: Request, _res: Response, next: NextFunction) => {
     if (!req.is('application/json')) {
         return next(new BadRequestError('Требуется JSON'))
     }
-
     return next()
 }
 
+authRouter.get('/csrf-token', getCsrfToken)
 authRouter.get('/user', auth, getCurrentUser)
 authRouter.patch('/me', auth, validateUserUpdate, updateCurrentUser)
 authRouter.get('/user/roles', auth, getCurrentUserRoles)
-authRouter.post('/login', authLimiter, requireJson, validateAuthentication, login)
+authRouter.post('/login', authLimiter, requireJson, requireCsrf, validateAuthentication, login)
 authRouter.post('/token', requireCsrf, refreshAccessToken)
 authRouter.post('/logout', requireCsrf, logout)
-authRouter.post('/register', authLimiter, requireJson, validateUserBody, register)
+authRouter.post('/register', authLimiter, requireJson, requireCsrf, validateUserBody, register)
 
 export default authRouter

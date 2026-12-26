@@ -7,15 +7,10 @@ import BadRequestError from '../errors/bad-request-error'
 import ConflictError from '../errors/conflict-error'
 import NotFoundError from '../errors/not-found-error'
 import UnauthorizedError from '../errors/unauthorized-error'
-import { csrfValue } from '../middlewares/csrf'
 import User from '../models/user'
 
 const setAuthCookies = (res: Response, token: string) => {
     res.cookie(REFRESH_TOKEN.cookie.name, token, REFRESH_TOKEN.cookie.options)
-    res.cookie('csrfToken', csrfValue(token), {
-        ...REFRESH_TOKEN.cookie.options,
-        httpOnly: false,
-    })
 }
 
 const login = async (req: Request, res: Response, next: NextFunction) => {
@@ -23,7 +18,6 @@ const login = async (req: Request, res: Response, next: NextFunction) => {
         const { email, password } = req.body
         const user = await User.findUserByCredentials(email, password)
         const accessToken = user.generateAccessToken()
-
         setAuthCookies(res, await user.generateRefreshToken())
 
         return res.json({ success: true, user, accessToken })
@@ -37,7 +31,6 @@ const register = async (req: Request, res: Response, next: NextFunction) => {
         const { email, password, name } = req.body
         const user = await User.create({ email, password, name })
         const accessToken = user.generateAccessToken()
-
         setAuthCookies(res, await user.generateRefreshToken())
 
         return res.status(201).json({ success: true, user, accessToken })
@@ -47,9 +40,7 @@ const register = async (req: Request, res: Response, next: NextFunction) => {
         }
 
         if (error instanceof Error && error.message.includes('E11000')) {
-            return next(
-                new ConflictError('Пользователь с таким email уже существует')
-            )
+            return next(new ConflictError('Пользователь с таким email уже существует'))
         }
 
         return next(error)
@@ -87,19 +78,14 @@ const consumeRefreshToken = async (req: Request) => {
     return User.findOneAndUpdate(
         { _id: userId, 'tokens.token': hash },
         { $pull: { tokens: { token: hash } } },
-        { new: true }
+        { returnDocument: 'after' }
     ).orFail(() => new UnauthorizedError('Необходима авторизация'))
 }
 
-const refreshAccessToken = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-) => {
+const refreshAccessToken = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const user = await consumeRefreshToken(req)
         const accessToken = user.generateAccessToken()
-
         setAuthCookies(res, await user.generateRefreshToken())
 
         return res.json({ success: true, user, accessToken })
@@ -116,7 +102,6 @@ const logout = async (req: Request, res: Response, next: NextFunction) => {
     }
 
     const { maxAge: _maxAge, ...options } = REFRESH_TOKEN.cookie.options
-
     res.clearCookie(REFRESH_TOKEN.cookie.name, options)
     res.clearCookie('csrfToken', { ...options, httpOnly: false })
 
@@ -136,11 +121,10 @@ const updateCurrentUser = async (
 ) => {
     try {
         const { name, email, phone } = req.body
-
         const user = await User.findByIdAndUpdate(
             res.locals.user._id,
             { $set: { name, email, phone } },
-            { new: true, runValidators: true }
+            { returnDocument: 'after', runValidators: true }
         ).orFail(() => new NotFoundError('Пользователь не найден'))
 
         return res.json(user)
