@@ -32,6 +32,8 @@ export type ApiListResponse<Type> = {
 
 class Api {
     private readonly baseUrl: string
+    private refreshInFlight?: Promise<UserResponseToken>
+    private csrfInFlight?: Promise<{ csrfToken: string }>
     protected options: RequestInit
 
     constructor(baseUrl: string, options: RequestInit = {}) {
@@ -53,12 +55,39 @@ class Api {
                   )
     }
 
+    private getCsrfToken = () => {
+        if (!this.csrfInFlight) {
+            this.csrfInFlight = this.request<{ csrfToken: string }>('/auth/csrf-token', {
+                method: 'GET',
+                cache: 'no-store',
+            }).finally(() => {
+                this.csrfInFlight = undefined
+            })
+        }
+
+        return this.csrfInFlight
+    }
+
     protected async request<T>(endpoint: string, options: RequestInit) {
         try {
+            const headers = new Headers(this.options.headers)
+
+            new Headers(options.headers).forEach((value, key) =>
+                headers.set(key, value)
+            )
+
+            if (!['GET', 'HEAD', 'OPTIONS'].includes((options.method || 'GET').toUpperCase())) {
+                const { csrfToken } = await this.getCsrfToken()
+                headers.set('X-CSRF-Token', csrfToken)
+            }
+
             const res = await fetch(`${this.baseUrl}${endpoint}`, {
                 ...this.options,
+                credentials: 'include',
                 ...options,
+                headers,
             })
+
             return await this.handleResponse<T>(res)
         } catch (error) {
             return Promise.reject(error)
@@ -66,10 +95,16 @@ class Api {
     }
 
     private refreshToken = () => {
-        return this.request<UserResponseToken>('/auth/token', {
-            method: 'GET',
-            credentials: 'include',
-        })
+        if (!this.refreshInFlight) {
+            this.refreshInFlight = this.request<UserResponseToken>('/auth/token', {
+                method: 'POST',
+                credentials: 'include',
+            }).finally(() => {
+                this.refreshInFlight = undefined
+            })
+        }
+
+        return this.refreshInFlight
     }
 
     protected requestWithRefresh = async <T>(
@@ -79,11 +114,23 @@ class Api {
         try {
             return await this.request<T>(endpoint, options)
         } catch (error) {
+            if (
+                !error ||
+                typeof error !== 'object' ||
+                !('statusCode' in error) ||
+                error.statusCode !== 401
+            ) {
+                throw error
+            }
+
             const refreshData = await this.refreshToken()
+
             if (!refreshData.success) {
                 return Promise.reject(refreshData)
             }
+
             setCookie('accessToken', refreshData.accessToken)
+
             return await this.request<T>(endpoint, {
                 ...options,
                 headers: {
@@ -293,13 +340,12 @@ export class WebLarekAPI extends Api implements IWebLarekAPI {
 
     logoutUser = () => {
         return this.request<ServerResponse<unknown>>('/auth/logout', {
-            method: 'GET',
+            method: 'POST',
             credentials: 'include',
         })
     }
 
     createProduct = (data: Omit<IProduct, '_id'>) => {
-        console.log(data)
         return this.requestWithRefresh<IProduct>('/product', {
             method: 'POST',
             body: JSON.stringify(data),

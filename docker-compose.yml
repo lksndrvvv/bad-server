@@ -1,3 +1,9 @@
+x-logging: &default-logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   frontend:
     build:
@@ -6,6 +12,7 @@ services:
       - frontend/.env
     volumes:
       - frontend:/app/frontend/dist
+    logging: *default-logging
 
   mongo:
     image: mongo:8
@@ -24,6 +31,7 @@ services:
       retries: 20
     networks:
       - internal
+    logging: *default-logging
 
   backend:
     restart: always
@@ -40,6 +48,7 @@ services:
       - internal
     depends_on:
       - mongo
+    logging: *default-logging
 
   server:
     build:
@@ -48,12 +57,12 @@ services:
       - "127.0.0.1:${BAD_SERVER_HTTP_PORT:-80}:80"
     volumes:
       - frontend:/var/app
-      - public:/var/public
     depends_on:
       - frontend
       - backend
     networks:
       - internal
+    logging: *default-logging
 
 volumes:
   frontend:

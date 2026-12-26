@@ -19,10 +19,12 @@ const ActionsButton = () => {
     const number = useParams().number || ''
     const navigate = useNavigate()
     const { updateOrderById } = useActionCreators(ordersActions)
+
     const handleUpdateOrder = (status: StatusType) => {
         updateOrderById({ status, orderNumber: number })
         navigate(-1)
     }
+
     return (
         <>
             <Button
@@ -67,11 +69,13 @@ export default function AdminOrderDetail() {
                 render: (dataInfo: OrderData) => (
                     <div className={styles.admin__gridCell}>
                         <span>{dataInfo.customer}</span>
-                        <OpenInNewIcon
-                            onClick={() =>
-                                navigate(`/admin/customer/${dataInfo.key}`)
-                            }
-                        />
+                        {dataInfo.customerId && (
+                            <OpenInNewIcon
+                                onClick={() =>
+                                    navigate(`/admin/customer/${dataInfo.customerId}`)
+                                }
+                            />
+                        )}
                     </div>
                 ),
             },
@@ -98,15 +102,11 @@ export default function AdminOrderDetail() {
             {
                 key: 'comment',
                 label: 'Комментарий к заказу',
-                extraClass: styles.profile__gridRowFullWidth,
+                extraClass: styles.admin__gridRowFullWidth,
                 render: (dataInfo: OrderData) => (
-                    <>
-                        <div
-                            dangerouslySetInnerHTML={{
-                                __html: dataInfo.comment,
-                            }}
-                        />
-                    </>
+                    <div style={{ whiteSpace: 'pre-wrap' }}>
+                        {dataInfo.comment || 'Комментариев нет'}
+                    </div>
                 ),
             },
             {
@@ -124,7 +124,7 @@ export default function AdminOrderDetail() {
                 extraClass: styles.admin__gridRowFullWidth,
             },
         ],
-        [orderData]
+        [orderData, navigate]
     )
 
     if (!orderData) {

@@ -3,7 +3,7 @@ import crypto from 'crypto'
 import jwt from 'jsonwebtoken'
 import mongoose, { Document, HydratedDocument, Model, Types } from 'mongoose'
 import validator from 'validator'
-import md5 from 'md5'
+import bcrypt from 'bcryptjs'
 
 import { ACCESS_TOKEN, REFRESH_TOKEN } from '../config'
 import UnauthorizedError from '../errors/unauthorized-error'
@@ -114,14 +114,9 @@ const userSchema = new mongoose.Schema<IUser, IUserModel, IUserMethods>(
 )
 
 // Возможно добавление хеша в контроллере регистрации
-userSchema.pre('save', async function hashingPassword(next) {
-    try {
-        if (this.isModified('password')) {
-            this.password = md5(this.password)
-        }
-        next()
-    } catch (error) {
-        next(error as Error)
+userSchema.pre('save', async function hashingPassword() {
+    if (this.isModified('password')) {
+        this.password = await bcrypt.hash(this.password, 10)
     }
 })
 
@@ -143,33 +138,28 @@ userSchema.methods.generateAccessToken = function generateAccessToken() {
     )
 }
 
-userSchema.methods.generateRefreshToken =
-    async function generateRefreshToken() {
-        const user = this
-        // Создание refresh токена возможно в контроллере авторизации/регистрации
-        const refreshToken = jwt.sign(
-            {
-                _id: user._id.toString(),
-            },
-            REFRESH_TOKEN.secret,
-            {
-                expiresIn: REFRESH_TOKEN.expiry,
-                subject: user.id.toString(),
-            }
-        )
+userSchema.methods.generateRefreshToken = async function generateRefreshToken() {
+    const refreshToken = jwt.sign(
+        { _id: this._id.toString() },
+        REFRESH_TOKEN.secret,
+        {
+            expiresIn: REFRESH_TOKEN.expiry,
+            subject: this.id.toString(),
+            jwtid: crypto.randomUUID(),
+        }
+    )
 
-        // Можно лучше: Создаем хеш refresh токена
-        const rTknHash = crypto
-            .createHmac('sha256', REFRESH_TOKEN.secret)
-            .update(refreshToken)
-            .digest('hex')
+    const token = crypto.createHmac('sha256', REFRESH_TOKEN.secret)
+        .update(refreshToken)
+        .digest('hex')
 
-        // Сохраняем refresh токена в базу данных, можно делать в контроллере авторизации/регистрации
-        user.tokens.push({ token: rTknHash })
-        await user.save()
+    await mongoose.model<IUser, IUserModel>('user').updateOne(
+        { _id: this._id },
+        { $push: { tokens: { $each: [{ token }], $slice: -20 } } }
+    )
 
-        return refreshToken
-    }
+    return refreshToken
+}
 
 userSchema.statics.findUserByCredentials = async function findByCredentials(
     email: string,
@@ -178,7 +168,7 @@ userSchema.statics.findUserByCredentials = async function findByCredentials(
     const user = await this.findOne({ email })
         .select('+password')
         .orFail(() => new UnauthorizedError('Неправильные почта или пароль'))
-    const passwdMatch = md5(password) === user.password
+    const passwdMatch = await bcrypt.compare(password, user.password)
     if (!passwdMatch) {
         return Promise.reject(
             new UnauthorizedError('Неправильные почта или пароль')
