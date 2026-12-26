@@ -1,56 +1,68 @@
-import { Request, Express } from 'express'
-import multer, { FileFilterCallback } from 'multer'
-import { mkdirSync } from 'fs'
-import { join } from 'path'
+import { NextFunction, Request, Response } from 'express'
+import multer from 'multer'
+import BadRequestError from '../errors/bad-request-error'
 
-type DestinationCallback = (error: Error | null, destination: string) => void
-type FileNameCallback = (error: Error | null, filename: string) => void
+export const MAX_FILE_SIZE = 10 * 1024 * 1024 - 1
+export const MIN_FILE_SIZE = 2 * 1024
 
-const storage = multer.diskStorage({
-    destination: (
-        _req: Request,
-        _file: Express.Multer.File,
-        cb: DestinationCallback
-    ) => {
-        const destinationPath = join(
-            __dirname,
-            process.env.UPLOAD_PATH_TEMP
-                ? `../public/${process.env.UPLOAD_PATH_TEMP}`
-                : '../public'
-        )
-
-        mkdirSync(destinationPath, { recursive: true })
-
-        cb(null, destinationPath)
-    },
-
-    filename: (
-        _req: Request,
-        file: Express.Multer.File,
-        cb: FileNameCallback
-    ) => {
-        cb(null, file.originalname)
-    },
-})
-
-const types = [
-    'image/png',
-    'image/jpg',
-    'image/jpeg',
-    'image/gif',
-    'image/svg+xml',
-]
-
-const fileFilter = (
-    _req: Request,
-    file: Express.Multer.File,
-    cb: FileFilterCallback
-) => {
-    if (!types.includes(file.mimetype)) {
-        return cb(null, false)
-    }
-
-    return cb(null, true)
+export const imageFormats: Record<string, string> = {
+    'image/png': 'png',
+    'image/jpeg': 'jpeg',
+    'image/jpg': 'jpeg',
+    'image/gif': 'gif',
+    'image/webp': 'webp',
 }
 
-export default multer({ storage, fileFilter })
+const receiveFile = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+        fileSize: MAX_FILE_SIZE,
+        files: 1,
+        fields: 0,
+        parts: 2,
+    },
+    fileFilter: (_req, file, callback) => {
+        if (!Object.prototype.hasOwnProperty.call(imageFormats, file.mimetype)) {
+            return callback(
+                new BadRequestError('Недопустимый формат изображения')
+            )
+        }
+
+        return callback(null, true)
+    },
+}).single('file')
+
+let activeUploads = 0
+
+export default function fileMiddleware(
+    req: Request,
+    res: Response,
+    next: NextFunction
+) {
+    if (activeUploads >= 3) {
+        return res.status(429).json({ message: 'Слишком много загрузок' })
+    }
+
+    activeUploads += 1
+    let released = false
+
+    const release = () => {
+        if (!released) {
+            activeUploads -= 1
+            released = true
+        }
+    }
+
+    res.once('finish', release)
+    res.once('close', release)
+
+    return receiveFile(req, res, (error) => {
+        if (error) {
+            return next(
+                new BadRequestError('Недопустимый размер или формат файла')
+            )
+        }
+
+        return next()
+    })
+}
